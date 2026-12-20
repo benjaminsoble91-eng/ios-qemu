@@ -1,0 +1,39 @@
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 68612db..c2f9942 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -3481,6 +3481,12 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 			goto bad;
+ 		}
+ 
++		/* ios11: the iOS 11 args descriptor ends at persona_info */
++		px_args.posix_cred_info_size = 0;
++		px_args.posix_cred_info = USER_ADDR_NULL;
++		px_args.subsystem_root_path_size = 0;
++		px_args.subsystem_root_path = USER_ADDR_NULL;
++
+ 		if (px_args.attr_size != 0) {
+ 			/*
+ 			 * We are not copying the port_actions pointer,
+@@ -3488,9 +3494,20 @@ posix_spawn(proc_t ap, struct posix_spawn_args *uap, int32_t *retval)
+ 			 * This is a bit fragile: <rdar://problem/16427422>
+ 			 */
+ 
+-			if ((error = copyin(px_args.attrp, &px_sa, px_sa_offset)) != 0) {
++			/*
++			 * ios11: the iOS 11 struct _posix_spawnattr ends its scalar
++			 * part at psa_darwin_role (user pointers follow); do not
++			 * read them as the fields added since.
++			 */
++			vm_size_t ios11_sa_size = MIN(MIN(px_args.attr_size, px_sa_offset),
++			    offsetof(struct _posix_spawnattr, psa_max_addr));
++			if ((error = copyin(px_args.attrp, &px_sa, ios11_sa_size)) != 0) {
+ 				goto bad;
+ 			}
++			px_sa.psa_thread_limit = 0;
++			for (int ios11_i = 0; ios11_i < NBINPREFS; ios11_i++) {
++				px_sa.psa_subcpuprefs[ios11_i] = CPU_SUBTYPE_ANY;
++			}
+ 
+ 			imgp->ip_px_sa = &px_sa;
+ 		}
