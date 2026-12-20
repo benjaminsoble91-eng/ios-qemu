@@ -1,0 +1,46 @@
+diff --git a/osfmk/ipc/mach_msg.c b/osfmk/ipc/mach_msg.c
+index aceef1e..0ae6886 100644
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -1034,6 +1034,18 @@ mach_msg_overwrite_trap(
+ 	}
+ 
+ end:
++	{
++		/* ios11: show failing legacy mach_msg calls */
++		extern int proc_selfpid(void);
++		static int ios11_msg_logged;
++		if (mr != MACH_MSG_SUCCESS && mr != MACH_RCV_TIMED_OUT && mr != MACH_SEND_TIMED_OUT &&
++		    mr != MACH_RCV_INTERRUPTED && ios11_msg_logged < 400) {
++			ios11_msg_logged++;
++			printf("ios11: mach_msg_trap -> 0x%x option 0x%x id %d remote 0x%x size %u rcv %u (pid %d)\n",
++			    mr, args->option, user_header.msgh_id, user_header.msgh_remote_port,
++			    args->send_size, args->rcv_size, proc_selfpid());
++		}
++	}
+ 	/* unblock call is idempotent */
+ 	ipc_port_thread_group_unblocked();
+ 	return mr;
+diff --git a/osfmk/kern/ipc_kobject.c b/osfmk/kern/ipc_kobject.c
+index f15fe77..9a67f24 100644
+--- a/osfmk/kern/ipc_kobject.c
++++ b/osfmk/kern/ipc_kobject.c
+@@ -462,6 +462,18 @@ skip_kobjcall:
+ 		((mig_reply_error_t *)reply_hdr)->RetCode = MIG_BAD_ID;
+ 	}
+ 
++	{
++		/* ios11: show kernel MIG calls that fail (old userland vs new kernel) */
++		extern int proc_selfpid(void);
++		static int ios11_kobj_logged;
++		kern_return_t ios11_kr = ipc_kobject_reply_status(reply);
++		if (ios11_kr != KERN_SUCCESS && ios11_kr != MIG_NO_REPLY && ios11_kobj_logged < 400) {
++			ios11_kobj_logged++;
++			printf("ios11: kobject call id %d -> 0x%x (pid %d)\n", request_msgh_id, ios11_kr,
++			    proc_selfpid());
++		}
++	}
++
+ 	if (ipc_kobject_reply_status(reply) == MIG_NO_REPLY) {
+ 		/*
+ 		 *	The server function will send a reply message
