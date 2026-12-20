@@ -1,0 +1,127 @@
+diff --git a/bsd/kern/subr_xxx.c b/bsd/kern/subr_xxx.c
+index e62c6a4..7a4fdc6 100644
+--- a/bsd/kern/subr_xxx.c
++++ b/bsd/kern/subr_xxx.c
+@@ -69,6 +69,8 @@
+ #include <sys/vnode.h>
+ #include <sys/uio.h>
+ #include <sys/sysproto.h>
++#include <sys/user.h>
++#include <kern/thread.h>
+ 
+ #include <sys/signalvar.h>              /* for psignal() */
+ #include <kern/debug.h>
+@@ -178,8 +180,11 @@ nullsys(void)
+  */
+ /* ARGSUSED */
+ int
+-nosys(__unused struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)
++nosys(struct proc *p, __unused struct nosys_args *args, __unused int32_t *retval)
+ {
++	/* ios11: name the missing syscall */
++	printf("ios11: nosys: %s[%d] syscall %u\n", p ? p->p_comm : "?", p ? proc_getpid(p) : -1,
++	    (unsigned)((struct uthread *)get_bsdthread_info(current_thread()))->syscall_code);
+ 	if (send_sigsys) {
+ 		psignal_uthread(current_thread(), SIGSYS);
+ 	}
+diff --git a/bsd/kern/syscalls.master b/bsd/kern/syscalls.master
+index 422873e..6e05278 100644
+--- a/bsd/kern/syscalls.master
++++ b/bsd/kern/syscalls.master
+@@ -661,7 +661,7 @@
+ 436	AUE_NULL	ALL	{ int nosys(void); }
+ #endif
+ 437	AUE_NULL	ALL	{ int nosys(void); } { old shared_region_slide_np }
+-438	AUE_NULL	ALL	{ int nosys(void); } { old shared_region_map_and_slide_np }
++438	AUE_NULL	ALL	{ int shared_region_map_and_slide_np(int fd, uint32_t count, const struct shared_file_mapping_np *mappings, uint32_t slide, uint64_t* slide_start, uint32_t slide_size) NO_SYSCALL_STUB; }
+ 439	AUE_NULL	ALL	{ int kas_info(int selector, void *value, size_t *size); }
+ #if CONFIG_MEMORYSTATUS
+ 440	AUE_NULL	ALL	{ int memorystatus_control(uint32_t command, int32_t pid, uint32_t flags, user_addr_t buffer, size_t buffersize); }
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+index bb4a5d8..5a887c9 100644
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -2878,6 +2878,83 @@ shared_region_map_and_slide_cleanup(
+ #define SLIDE_AMOUNT_MASK ~SIXTEENK_PAGE_MASK
+ #endif
+ 
++/*
++ * ios11: the interface dyld used before shared_region_map_and_slide_2_np
++ * (iOS 11's dyld-519 calls only this one). One file; the caller has already
++ * added its slide to the mapping addresses and passes the slide info of the
++ * VM_PROT_SLIDE mapping. Translate to the current internals.
++ */
++#define IOS11_SFM_MAX 8
++int
++shared_region_map_and_slide_np(
++	struct proc                                *p,
++	struct shared_region_map_and_slide_np_args *uap,
++	__unused int                               *retvalp)
++{
++	struct shared_file_mapping_np        old[IOS11_SFM_MAX];
++	struct shared_file_mapping_slide_np  *mappings = NULL;
++	struct shared_file_np                file;
++	uint32_t                             count = uap->count;
++	uint32_t                             i;
++	int                                  slide_idx = -1;
++	int                                  error;
++
++	if (count == 0) {
++		return 0;
++	}
++	if (count > IOS11_SFM_MAX) {
++		return E2BIG;
++	}
++	error = copyin(uap->mappings, old, count * sizeof(old[0]));
++	if (error) {
++		return error;
++	}
++	mappings = kalloc_data(count * sizeof(mappings[0]), Z_WAITOK | Z_ZERO);
++	if (mappings == NULL) {
++		return ENOMEM;
++	}
++	for (i = 0; i < count; i++) {
++		mappings[i].sms_address = old[i].sfm_address;
++		mappings[i].sms_size = old[i].sfm_size;
++		mappings[i].sms_file_offset = old[i].sfm_file_offset;
++		mappings[i].sms_max_prot = old[i].sfm_max_prot;
++		mappings[i].sms_init_prot = old[i].sfm_init_prot;
++		if (slide_idx < 0 && ((old[i].sfm_max_prot | old[i].sfm_init_prot) & VM_PROT_SLIDE)) {
++			slide_idx = (int)i;
++		}
++	}
++	if (uap->slide_size != 0 && uap->slide_start != USER_ADDR_NULL) {
++		if (slide_idx < 0) {
++			for (i = 0; i < count; i++) {
++				if (old[i].sfm_init_prot & VM_PROT_WRITE) {
++					slide_idx = (int)i;
++					break;
++				}
++			}
++		}
++		if (slide_idx >= 0) {
++			mappings[slide_idx].sms_max_prot |= VM_PROT_SLIDE;
++			mappings[slide_idx].sms_slide_start = (user_addr_t)uap->slide_start;
++			mappings[slide_idx].sms_slide_size = uap->slide_size;
++		}
++	} else {
++		for (i = 0; i < count; i++) {
++			mappings[i].sms_max_prot &= ~VM_PROT_SLIDE;
++			mappings[i].sms_init_prot &= ~VM_PROT_SLIDE;
++		}
++	}
++	file.sf_fd = uap->fd;
++	file.sf_mappings_count = count;
++	file.sf_slide = uap->slide;
++	printf("ios11: %s[%d] shared_region_map_and_slide_np fd %d count %u slide 0x%x info 0x%llx+0x%x (mapping %d)\n",
++	    p->p_comm, proc_getpid(p), uap->fd, count, uap->slide,
++	    (unsigned long long)uap->slide_start, uap->slide_size, slide_idx);
++	error = _shared_region_map_and_slide(p, 1, &file, count, mappings);
++	printf("ios11: shared_region_map_and_slide_np -> %d\n", error);
++	kfree_data(mappings, count * sizeof(mappings[0]));
++	return error;
++}
++
+ int
+ shared_region_map_and_slide_2_np(
+ 	struct proc                                  *p,
