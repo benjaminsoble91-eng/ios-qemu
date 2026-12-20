@@ -1,0 +1,15 @@
+diff --git a/bsd/kern/sys_coalition.c b/bsd/kern/sys_coalition.c
+index 68e8bed..936cd8d 100644
+--- a/bsd/kern/sys_coalition.c
++++ b/bsd/kern/sys_coalition.c
+@@ -278,8 +278,8 @@ coalition_info_efficiency(coalition_t coal, user_addr_t buffer, user_size_t bufs
+ 		return EINVAL;
+ 	}
+ 	if (flags & COALITION_FLAGS_EFFICIENT) {
+-		// No longer supported; this flag must be set during create.
+-		return ENOTSUP;
++		/* ios11: launchd still marks coalitions efficient after creating them (and asserts on failure) */
++		return 0;
+ 	}
+ 	return error;
+ }
