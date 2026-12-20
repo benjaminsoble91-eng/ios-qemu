@@ -1,0 +1,21 @@
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index fde499c..4affdb1 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1789,6 +1789,16 @@ proc_handle_critical_exit(proc_t p, int rv)
+ 	}
+ #endif /* DEVELOPMENT */
+ 
++#if defined(ARM64_BOARD_CONFIG_SWEET)
++	/* ios11: launchd dying panics before the usual crash log; print it here */
++	if (p == current_proc()) {
++		extern void sweet_crash_log(const char *, int, int, uint64_t, uint64_t);
++		struct uthread *cut = current_uthread();
++		sweet_crash_log(p->p_comm, proc_getpid(p), WTERMSIG(rv),
++		    ((uint64_t)cut->uu_exception << 32) | (uint32_t)cut->uu_code, cut->uu_subcode);
++	}
++#endif
++
+ 	char *exit_reason_desc = exit_reason_get_string_desc(p->p_exit_reason);
+ 
+ 	if (p->p_exit_reason == OS_REASON_NULL) {
