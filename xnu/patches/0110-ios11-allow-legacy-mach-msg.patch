@@ -1,0 +1,16 @@
+diff --git a/osfmk/ipc/mach_msg.c b/osfmk/ipc/mach_msg.c
+index 9771464..aceef1e 100644
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -607,6 +607,11 @@ mach_msg_legacy_allowed(mach_msg_user_header_t *header)
+ 	uint32_t sdk_major = sdk >> 16;
+ 	task_t task = current_task();
+ 
++	/* ios11: the whole iOS 11 userland (platform binaries included) only knows mach_msg_trap() */
++	if (1) {
++		return true;
++	}
++
+ #if __x86_64__
+ 	if (!task_has_64Bit_addr(task)) {
+ 		/*
