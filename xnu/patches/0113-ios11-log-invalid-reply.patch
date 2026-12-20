@@ -1,0 +1,22 @@
+diff --git a/osfmk/ipc/ipc_kmsg.c b/osfmk/ipc/ipc_kmsg.c
+index b4d1276..91671fb 100644
+--- a/osfmk/ipc/ipc_kmsg.c
++++ b/osfmk/ipc/ipc_kmsg.c
+@@ -4320,6 +4320,17 @@ ipc_kmsg_copyin_header(
+ 	return MACH_MSG_SUCCESS;
+ 
+ invalid_reply:
++	{
++		/* ios11: why was the reply port refused */
++		ipc_entry_t ios11_e = MACH_PORT_VALID(reply_name) ? ipc_entry_lookup(space, reply_name) : IE_NULL;
++		ipc_port_t ios11_p = (ios11_e != IE_NULL && (ios11_e->ie_bits & MACH_PORT_TYPE_PORT_RIGHTS)) ?
++		    ip_object_to_port(ios11_e->ie_object) : IP_NULL;
++		printf("ios11: invalid reply: name 0x%x disp %d dest 0x%x voucher 0x%x entry %d bits 0x%x reply_port %d imm_send %d\n",
++		    reply_name, reply_type, dest_name, voucher_name, ios11_e != IE_NULL,
++		    ios11_e != IE_NULL ? ios11_e->ie_bits : 0,
++		    ios11_p != IP_NULL ? (int)ip_is_reply_port(ios11_p) : -1,
++		    ios11_p != IP_NULL ? (int)ip_is_immovable_send(ios11_p) : -1);
++	}
+ 	is_write_unlock(space);
+ 
+ 	if (release_port != IP_NULL) {
