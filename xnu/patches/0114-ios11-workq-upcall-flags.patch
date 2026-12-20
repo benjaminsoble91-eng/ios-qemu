@@ -1,0 +1,57 @@
+diff --git a/bsd/pthread/pthread_workqueue.c b/bsd/pthread/pthread_workqueue.c
+index 0fc2bce..356ac8e 100644
+--- a/bsd/pthread/pthread_workqueue.c
++++ b/bsd/pthread/pthread_workqueue.c
+@@ -81,6 +81,25 @@
+ 
+ #include <os/log.h>
+ 
++/*
++ * ios11: libpthread-301 (iOS 11) reads the low 16 bits of the upcall flags as
++ * a qos_class_t (0x21 user-interactive ... 0x05 maintenance), not as
++ * WQ_FLAG_THREAD_PRIO_QOS | thread_qos_t, and does not know OUTSIDEQOS.
++ */
++static inline uint32_t
++ios11_wq_upcall_flags(uint32_t flags)
++{
++	static const uint8_t qos_class[] = { 0x00, 0x05, 0x09, 0x11, 0x15, 0x19, 0x21 };
++	uint32_t low = flags & WQ_FLAG_THREAD_PRIO_MASK;
++	uint32_t cls = 0;
++
++	if ((flags & WQ_FLAG_THREAD_PRIO_QOS) && low < sizeof(qos_class)) {
++		cls = qos_class[low];
++	}
++	flags &= ~(0x0000ffffu | WQ_FLAG_THREAD_OUTSIDEQOS);
++	return flags | cls;
++}
++
+ static void workq_unpark_continue(void *uth, wait_result_t wr) __dead2;
+ static void workq_schedule_creator(proc_t p, struct workqueue *wq,
+     workq_kern_threadreq_flags_t flags);
+@@ -1157,7 +1176,7 @@ workq_unpark_for_death_and_unlock(proc_t p, struct workqueue *wq,
+ 	}
+ 
+ 	pthread_functions->workq_setup_thread(p, th, vmap, uth->uu_workq_stackaddr,
+-	    uth->uu_workq_thport, 0, WQ_SETUP_EXIT_THREAD, flags);
++	    uth->uu_workq_thport, 0, WQ_SETUP_EXIT_THREAD, ios11_wq_upcall_flags(flags));
+ 	__builtin_unreachable();
+ }
+ 
+@@ -3379,7 +3398,7 @@ workq_thread_return(struct proc *p, struct workq_kernreturn_args *uap,
+ 		}
+ 		error = pthread_functions->workq_handle_stack_events(p, th,
+ 		    get_task_map(proc_task(p)), uth->uu_workq_stackaddr,
+-		    uth->uu_workq_thport, eventlist, nevents, upcall_flags);
++		    uth->uu_workq_thport, eventlist, nevents, ios11_wq_upcall_flags(upcall_flags));
+ 		if (error) {
+ 			assert(uth->uu_kqr_bound == kqr);
+ 			return error;
+@@ -4656,7 +4675,7 @@ workq_setup_and_run(proc_t p, struct uthread *uth, int setup_flags)
+ 	}
+ 
+ 	pthread_functions->workq_setup_thread(p, th, vmap, uth->uu_workq_stackaddr,
+-	    uth->uu_workq_thport, 0, setup_flags, upcall_flags);
++	    uth->uu_workq_thport, 0, setup_flags, ios11_wq_upcall_flags(upcall_flags));
+ 
+ 	__builtin_unreachable();
+ }
