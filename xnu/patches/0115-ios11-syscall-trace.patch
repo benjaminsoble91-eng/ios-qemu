@@ -1,0 +1,80 @@
+diff --git a/bsd/dev/arm/systemcalls.c b/bsd/dev/arm/systemcalls.c
+index 7fd9be1..31c6bb9 100644
+--- a/bsd/dev/arm/systemcalls.c
++++ b/bsd/dev/arm/systemcalls.c
+@@ -185,6 +185,13 @@ unix_syscall(
+ skip_syscall:
+ #endif /* CONFIG_MACF */
+ 
++	{
++		extern int ios11_trace_on(void);
++		if (error && error != EJUSTRETURN && error != ERESTART && ios11_trace_on()) {
++			printf("ios11: %s[%d] syscall %d -> errno %d\n", proc->p_comm, pid, (int)code, error);
++		}
++	}
++
+ 	unix_syscall_kprintf("code %d, error %d, results %x, %x (pid %d - %s, tid %lld)\n", code, error,
+ 	    uthread->uu_rval[0], uthread->uu_rval[1],
+ 	    pid, get_bsdtask_info(current_task()) ? proc->p_comm : "unknown", thread_tid(current_thread()));
+diff --git a/bsd/kern/kern_xxx.c b/bsd/kern/kern_xxx.c
+index 39ac109..c01adff 100644
+--- a/bsd/kern/kern_xxx.c
++++ b/bsd/kern/kern_xxx.c
+@@ -67,6 +67,7 @@
+  * Version 2.0.
+  */
+ 
++#include <pexpert/pexpert.h>
+ #include <sys/param.h>
+ #include <sys/systm.h>
+ #include <sys/kernel.h>
+@@ -99,6 +100,23 @@ extern int pshm_cache_purge_uid(uid_t uid);
+ extern void reset_osvariant_status(void);
+ extern void reset_osreleasetype(void);
+ 
++/*
++ * ios11: boot-arg ios11trace=N logs failing syscalls and path lookups of
++ * processes with pid <= N (bring-up aid for the iOS 11 userland).
++ */
++int ios11_trace_on(void);
++int
++ios11_trace_on(void)
++{
++	static int maxpid = -1;
++	if (maxpid < 0) {
++		int v = 0;
++		PE_parse_boot_argn("ios11trace", &v, sizeof(v));
++		maxpid = v;
++	}
++	return maxpid > 0 && proc_selfpid() <= maxpid;
++}
++
+ int
+ reboot(struct proc *p, struct reboot_args *uap, __unused int32_t *retval)
+ {
+@@ -110,6 +128,7 @@ reboot(struct proc *p, struct reboot_args *uap, __unused int32_t *retval)
+ #endif
+ 
+ 	AUDIT_ARG(cmd, uap->opt);
++	printf("ios11: reboot(0x%x) called by %s[%d]\n", uap->opt, p->p_comm, proc_getpid(p));
+ 
+ 	if ((error = suser(kauth_cred_get(), &p->p_acflag))) {
+ #if (DEVELOPMENT || DEBUG)
+diff --git a/bsd/vfs/vfs_lookup.c b/bsd/vfs/vfs_lookup.c
+index 94b4383..07707f0 100644
+--- a/bsd/vfs/vfs_lookup.c
++++ b/bsd/vfs/vfs_lookup.c
+@@ -552,6 +552,13 @@ error_out:
+ 		rootdir_with_usecount = NULLVP;
+ 	}
+ 
++	{
++		extern int ios11_trace_on(void);
++		if (error && (cnp->cn_flags & HASBUF) && cnp->cn_pnbuf != NULL && ios11_trace_on()) {
++			printf("ios11: lookup errno %d: %s\n", error, cnp->cn_pnbuf);
++		}
++	}
++
+ 	if ((cnp->cn_flags & HASBUF)) {
+ 		cnp->cn_flags &= ~HASBUF;
+ 		zfree(ZV_NAMEI, cnp->cn_pnbuf);
